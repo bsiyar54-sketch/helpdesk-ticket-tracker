@@ -35,6 +35,12 @@ class Tracker:
                 or t['status'] not in STATUSES for t in self.tickets
             ) or len({t['id'] for t in self.tickets}) != len(self.tickets):
                 raise ValueError('Invalid ticket file. Existing data has not been changed.')
+            for ticket in self.tickets:
+                steps = ticket.setdefault('steps', [])
+                if not isinstance(steps, list) or any(
+                    not isinstance(step, str) or not step.strip() for step in steps
+                ):
+                    raise ValueError('Invalid troubleshooting history. Existing data has not been changed.')
 
     def _save(self, tickets):
         # Replace the original only after writing the complete new data.
@@ -52,21 +58,37 @@ class Tracker:
         timestamp = now()
         ticket = {'id': max((t['id'] for t in self.tickets), default=0) + 1,
                   'title': title, 'priority': priority, 'status': 'Open',
-                  'created_at': timestamp, 'updated_at': timestamp, 'resolution': ''}
+                  'created_at': timestamp, 'updated_at': timestamp, 'resolution': '', 'steps': []}
         self._save(self.tickets + [ticket])
-        return ticket.copy()
+        return self._copy(ticket)
+
+    @staticmethod
+    def _copy(ticket):
+        return {**ticket, 'steps': list(ticket['steps'])}
+
+    def add_step(self, ticket_id, note):
+        note = note.strip()
+        if not note:
+            raise ValueError('Enter a troubleshooting step.')
+        ticket = self.get(ticket_id)
+        if ticket['status'] in ('Resolved', 'Closed'):
+            raise ValueError('Reopen the ticket before adding troubleshooting steps.')
+        ticket['steps'].append(note)
+        ticket['updated_at'] = now()
+        self._save([ticket if t['id'] == ticket_id else t for t in self.tickets])
+        return self._copy(ticket)
 
     def get(self, ticket_id):
         for ticket in self.tickets:
             if ticket['id'] == ticket_id:
-                return ticket.copy()
+                return self._copy(ticket)
         raise ValueError('Ticket not found.')
 
     def search(self, text='', status=None, priority=None):
         status = choice(status, STATUSES) if status else None
         priority = choice(priority, PRIORITIES) if priority else None
         text = text.strip().casefold()
-        return [t.copy() for t in self.tickets
+        return [self._copy(t) for t in self.tickets
                 if (text in t['title'].casefold() or text in t['resolution'].casefold())
                 and (status is None or t['status'] == status)
                 and (priority is None or t['priority'] == priority)]
@@ -83,7 +105,7 @@ class Tracker:
             raise ValueError('Enter a resolution note before resolving or closing a ticket.')
         ticket['updated_at'] = now()
         self._save([ticket if t['id'] == ticket_id else t for t in self.tickets])
-        return ticket.copy()
+        return self._copy(ticket)
 
 
 def show(tickets):
@@ -92,6 +114,8 @@ def show(tickets):
     for ticket in tickets:
         print(f"#{ticket['id']:03d} | {ticket['priority']} | {ticket['status']} | {ticket['title']}")
         print(f"  Created: {ticket['created_at']} | Updated: {ticket['updated_at']}")
+        for number, step in enumerate(ticket['steps'], start=1):
+            print(f'  Step {number}: {step}')
         if ticket['resolution']:
             print(f"  Resolution: {ticket['resolution']}")
 
@@ -106,7 +130,7 @@ def main(path=DEFAULT_FILE):
     while True:
         try:
             print('\n1. Create ticket\n2. View all tickets\n3. Search / filter tickets'
-                  '\n4. Update ticket\n5. Close ticket\n6. Exit')
+                  '\n4. Update ticket\n5. Close ticket\n6. Exit\n7. Add troubleshooting step')
             option = input('Choose an option: ').strip()
             if option == '1':
                 # Based on the original starter: collect and validate an issue title.
@@ -137,11 +161,16 @@ def main(path=DEFAULT_FILE):
                 updated = tracker.update(current['id'], status=status, priority=priority, resolution=note)
                 print('Ticket updated:')
                 show([updated])
+            elif option == '7':
+                ticket_id = int(input('Ticket ID: '))
+                note = input('Troubleshooting step: ')
+                print('Step saved:')
+                show([tracker.add_step(ticket_id, note)])
             elif option == '6':
                 print('Goodbye.')
                 return 0
             else:
-                print('Choose an option from 1 to 6.')
+                print('Choose an option from 1 to 7.')
         except (ValueError, OSError) as error:
             print(f'Error: {error}')
         except (EOFError, KeyboardInterrupt):
