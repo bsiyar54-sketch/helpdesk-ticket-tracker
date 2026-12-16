@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+tickets.json
+practice.json
+*.tmp
+.env
+.env.*
